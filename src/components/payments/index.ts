@@ -10,3 +10,4 @@ export * from './PaymentReceiptBadge';
 export * from './ReceiptFilePicker';
 export * from './EditPaymentDateDialog';
 export * from './EditPaymentMethodDialog';
+export * from './RefundPaymentDialog';

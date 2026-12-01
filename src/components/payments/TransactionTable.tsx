@@ -10,7 +10,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from '@/components/shared';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import { Eye, Smartphone, CreditCard, Banknote, QrCode, MoreHorizontal, CheckCircle2, XCircle, Pencil, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
+import { Eye, Smartphone, CreditCard, Banknote, QrCode, MoreHorizontal, CheckCircle2, XCircle, Pencil, ArrowUp, ArrowDown, ArrowUpDown, RotateCcw } from 'lucide-react';
 import { format, differenceInDays } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { cn } from '@/lib/utils';
@@ -36,6 +36,10 @@ interface TransactionTableProps {
     onEditDate?: (payment: Payment) => void;
     /** Lo mismo para el medio de pago: sin handler, el menú no lo ofrece. */
     onEditMethod?: (payment: Payment) => void;
+    /** Abre la confirmación con motivo. Antes reembolsaba directo, de un clic. */
+    onRefund?: (payment: Payment) => void;
+    /** Deshacer un reembolso. Sólo el admin: es plata que vuelve a la caja. */
+    onRevertRefund?: (payment: Payment) => void;
 }
 
 const MethodIcon = ({ method }: { method: PaymentMethod }) => {
@@ -52,7 +56,7 @@ const MethodIcon = ({ method }: { method: PaymentMethod }) => {
 type SortKey = 'guest' | 'date' | 'method' | 'amount' | 'status';
 type SortDir = 'asc' | 'desc';
 
-export function TransactionTable({ payments, getBookingInfo, onStatusChange, onViewReceipt, onEditDate, onEditMethod }: TransactionTableProps) {
+export function TransactionTable({ payments, getBookingInfo, onStatusChange, onViewReceipt, onEditDate, onEditMethod, onRefund, onRevertRefund }: TransactionTableProps) {
     const [sortKey, setSortKey] = useState<SortKey>('date');
     const [sortDir, setSortDir] = useState<SortDir>('desc');
 
@@ -197,7 +201,7 @@ export function TransactionTable({ payments, getBookingInfo, onStatusChange, onV
                                     <TableCell>
                                         <DropdownMenu>
                                             <DropdownMenuTrigger asChild>
-                                                <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400 hover:text-slate-700">
+                                                <Button variant="ghost" size="icon" aria-label="Acciones del cobro" className="h-8 w-8 text-slate-400 hover:text-slate-700">
                                                     <MoreHorizontal className="w-4 h-4" />
                                                 </Button>
                                             </DropdownMenuTrigger>
@@ -227,10 +231,18 @@ export function TransactionTable({ payments, getBookingInfo, onStatusChange, onV
                                                         Corregir medio de pago
                                                     </DropdownMenuItem>
                                                 )}
-                                                {payment.status === 'PAID' && onStatusChange && (
-                                                    <DropdownMenuItem onClick={() => onStatusChange(payment.id, 'REFUNDED')}>
+                                                {payment.status === 'PAID' && onRefund && (
+                                                    <DropdownMenuItem onClick={() => onRefund(payment)}>
                                                         <XCircle className="w-4 h-4 mr-2 text-rose-500" />
-                                                        Reembolsar
+                                                        Reembolsar…
+                                                    </DropdownMenuItem>
+                                                )}
+                                                {/* Un cobro reembolsado no ofrecía ninguna acción: si el
+                                                    reembolso era un error, sólo se deshacía por SQL. */}
+                                                {payment.status === 'REFUNDED' && onRevertRefund && (
+                                                    <DropdownMenuItem onClick={() => onRevertRefund(payment)}>
+                                                        <RotateCcw className="w-4 h-4 mr-2 text-emerald-500" />
+                                                        Revertir reembolso…
                                                     </DropdownMenuItem>
                                                 )}
                                                 <DropdownMenuSeparator />

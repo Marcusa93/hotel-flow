@@ -70,6 +70,7 @@ import { BookingQRCode } from '@/components/bookings/BookingQRCode';
 import { useBookingCharges } from '@/hooks/useBookingCharges';
 import { useHotelSettings } from '@/hooks/useHotelSettings';
 import { buildBookingAccount } from '@/lib/bookingAccount';
+import { lastRefundNote } from '@/lib/refund';
 import { useAppRole } from '@/context/AppRoleContext';
 import { toast } from '@/hooks/use-toast';
 import { motion } from 'framer-motion';
@@ -898,6 +899,25 @@ export default function BookingDetail() {
                           </div>
                         </div>
                         </div>
+
+                        {/* Un cobro reembolsado se veía como un monto en rojo y nada
+                            más, y recepción lo leía como una devolución de un pago
+                            que nunca existió. Es el mismo cobro, que entró y salió:
+                            hay que decirlo, con el motivo si lo hay. */}
+                        {payment.status === 'REFUNDED' && (
+                          <div className="mt-3 pl-14 text-xs space-y-0.5">
+                            <p className="text-rose-600 dark:text-rose-400">
+                              Este cobro entró y después se reembolsó: no cuenta como pagado.
+                            </p>
+                            {lastRefundNote(payment.comment) && (
+                              <p className="text-muted-foreground">{lastRefundNote(payment.comment)}</p>
+                            )}
+                          </div>
+                        )}
+                        {/* Y si se revirtió, también: el rastro de por qué volvió. */}
+                        {payment.status === 'PAID' && lastRefundNote(payment.comment)?.startsWith('Reembolso revertido') && (
+                          <p className="mt-3 pl-14 text-xs text-muted-foreground">{lastRefundNote(payment.comment)}</p>
+                        )}
 
                         {/* El comprobante, que es lo que el del otro turno viene a
                             buscar cuando duda de que la plata haya entrado. */}

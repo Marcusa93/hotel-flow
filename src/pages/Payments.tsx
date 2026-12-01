@@ -23,7 +23,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Payment, PaymentStatus, PaymentMethod } from '@/types/hotel';
-import { PaymentStats, TransactionTable, NewPaymentDialog, PaymentReceipt, EditPaymentDateDialog, EditPaymentMethodDialog } from '@/components/payments';
+import { PaymentStats, TransactionTable, NewPaymentDialog, PaymentReceipt, EditPaymentDateDialog, EditPaymentMethodDialog, RefundPaymentDialog } from '@/components/payments';
 import { PAYMENT_METHOD_LABELS, PAYMENT_STATUS_LABELS, PAYMENT_METHODS } from '@/lib/constants';
 import { format } from 'date-fns';
 import { toast } from '@/hooks/use-toast';
@@ -33,6 +33,9 @@ const BillingContent = lazy(() => import('./Billing'));
 export default function Payments() {
   const { currentRole } = useAppRole();
   const canWrite = currentRole === 'admin' || currentRole === 'reception';
+  // Revertir un reembolso devuelve plata a una caja, quizás a un turno ya
+  // rendido: eso lo decide el dueño, no el mostrador.
+  const canRevertRefund = currentRole === 'admin';
   const { payments, updatePayment, isLoading: isLoadingPayments } = usePaymentOperations();
   const { bookings } = useBookingOperations();
   const { guests } = useGuestOperations();
@@ -63,6 +66,7 @@ export default function Payments() {
   const [isReceiptOpen, setIsReceiptOpen] = useState(false);
   const [editingDatePayment, setEditingDatePayment] = useState<Payment | null>(null);
   const [editingMethodPayment, setEditingMethodPayment] = useState<Payment | null>(null);
+  const [refunding, setRefunding] = useState<{ payment: Payment; mode: 'refund' | 'revert' } | null>(null);
 
   const filteredPayments = useMemo(() => {
     return payments
@@ -291,6 +295,8 @@ export default function Payments() {
               onViewReceipt={handleViewReceipt}
               onEditDate={canWrite ? handleEditPaymentDate : undefined}
               onEditMethod={canWrite ? handleEditPaymentMethod : undefined}
+              onRefund={canWrite ? (payment) => setRefunding({ payment, mode: 'refund' }) : undefined}
+              onRevertRefund={canRevertRefund ? (payment) => setRefunding({ payment, mode: 'revert' }) : undefined}
             />
           )}
         </TabsContent>
@@ -311,6 +317,15 @@ export default function Payments() {
           open
           onOpenChange={(o) => !o && setEditingDatePayment(null)}
           payment={editingDatePayment}
+        />
+      )}
+
+      {refunding && (
+        <RefundPaymentDialog
+          open
+          payment={refunding.payment}
+          mode={refunding.mode}
+          onOpenChange={(o) => !o && setRefunding(null)}
         />
       )}
 

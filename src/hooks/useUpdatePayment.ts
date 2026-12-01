@@ -86,6 +86,9 @@ export const useUpdatePayment = () => {
             if (data.amount !== undefined) updates.amount = data.amount;
             if (data.method !== undefined) updates.method = data.method;
             if (data.status !== undefined) updates.status = data.status;
+            // El motivo de un reembolso queda en el cobro, para que lo vea quien lo
+            // abra después: auditoría la mira el admin, el cobro lo mira todos.
+            if (data.comment !== undefined) updates.comment = data.comment;
             if (data.date !== undefined) updates.date = data.date instanceof Date ? data.date.toISOString() : data.date;
 
             // Con .select() y no a secas: un UPDATE que no matchea ninguna fila

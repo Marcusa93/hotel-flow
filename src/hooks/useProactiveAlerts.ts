@@ -1,11 +1,12 @@
 import { useEffect, useRef } from 'react';
-import { addDays } from 'date-fns';
+import { addDays, startOfDay } from 'date-fns';
 import { supabase } from '@/lib/supabase';
 import { formatLocalDate } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
 import { useAppRole } from '@/context/AppRoleContext';
 import { targetRolesForCategory } from '@/hooks/useCreateNotification';
 import type { NotificationCategory } from '@/hooks/useNotifications';
+import type { UserRole } from '@/types/hotel';
 
 /**
  * Proactive alert engine — runs periodic checks and creates notifications
@@ -21,6 +22,30 @@ const CHECK_INTERVAL = 10 * 60 * 1000; // 10 minutes
 const ALERT_PREFIX = '[AUTO]'; // Prefix to identify auto-generated alerts
 const ARRIVAL_GRACE_MINUTES = 60; // How late a guest can be before recepción is alerted
 
+/** Los roles que corren los chequeos (ver useProactiveAlerts, más abajo). */
+const ROLES_QUE_CHEQUEAN: UserRole[] = ['admin', 'reception'];
+
+/**
+ * A quién le llega una alerta automática en la app: a los de su categoría y,
+ * siempre, a los que la generan.
+ *
+ * El control de duplicados busca la alerta en la tabla con la sesión de quien
+ * chequea, y la base sólo le muestra a cada uno las notificaciones de su rol.
+ * Cuando las alertas de limpieza pasaron a ir a admin+limpieza, recepción —que
+ * tiene la app abierta todo el día y es la que más chequea— dejó de verlas: al
+ * buscar si "Hab 202 sucia — check-in hoy" ya estaba no la encontraba, y la
+ * volvía a crear. Cada 10 minutos, por cada pestaña abierta, con un push al
+ * teléfono de limpieza cada vez. El 21/11 esa sola alerta se creó 93 veces; del
+ * 2/11 al 2/12 hubo 7.659 alertas de limpieza para 111 avisos distintos, contra
+ * 159 para 151 en las que recepción sí veía.
+ *
+ * Que recepción las vea no es sólo para el control: una habitación sucia con
+ * alguien llegando hoy también es asunto de quien recibe al huésped.
+ */
+export function autoAlertTargets(category: NotificationCategory): UserRole[] {
+  return [...new Set([...targetRolesForCategory(category), ...ROLES_QUE_CHEQUEAN])];
+}
+
 async function sendPushNotification(
   title: string,
   body: string,
@@ -31,8 +56,9 @@ async function sendPushNotification(
     // invoke() no lanza si la función responde 4xx/5xx: devuelve { error }.
     // Sin mirarlo, un push rechazado era indistinguible de uno entregado.
     const { data, error } = await supabase.functions.invoke('send-push', {
-      // Mismo público que la notificación en la app: sin esto, un aviso de saldo
-      // pendiente le sonaba también al teléfono de limpieza.
+      // Al público de la categoría: sin esto, un aviso de saldo pendiente le
+      // sonaba también al teléfono de limpieza. Recepción ve las de limpieza en
+      // la app (autoAlertTargets), pero no hace falta que le vibre el teléfono.
       body: { title, body, url, tag: 'proactive-alert', targetRoles: targetRolesForCategory(category) },
     });
     if (error) {
@@ -45,7 +71,7 @@ async function sendPushNotification(
   }
 }
 
-async function createAlertIfNew(
+export async function createAlertIfNew(
   category: string,
   title: string,
   message: string,
@@ -53,30 +79,45 @@ async function createAlertIfNew(
   metadata: Record<string, unknown> = {},
   dedupeKey: string
 ) {
-  // Check if we already created this alert today (avoid duplicates).
-  // Local calendar day — toISOString() would shift to the next day after 21:00 in AR.
-  const today = formatLocalDate(new Date());
-  const { data: existing } = await supabase
+  // Se busca por la clave y no por el título: hay títulos que cambian durante
+  // el día ("5 habitaciones sucias con 3 check-ins hoy" pasa a "4 con 3", el
+  // saldo pendiente baja con un pago parcial) y cada versión era una alerta
+  // nueva. La clave ya trae la fecha; el corte en la medianoche es para que la
+  // consulta use el índice. Va como instante: "2026-12-02T00:00:00" sin zona la
+  // base lo lee en UTC, que acá son las 21 del día anterior.
+  const { data: existing, error } = await supabase
     .from('notifications')
     .select('id')
-    .eq('title', title)
-    .gte('created_at', `${today}T00:00:00`)
+    .eq('metadata->>dedupeKey', dedupeKey)
+    .gte('created_at', startOfDay(new Date()).toISOString())
     .limit(1);
 
-  if (existing && existing.length > 0) return; // Already alerted today
+  // Si no se pudo verificar, no se crea: el chequeo vuelve en 10 minutos, y
+  // crear a ciegas es justamente lo que llenaba la tabla.
+  if (error) {
+    console.warn('[ProactiveAlerts] no se pudo verificar si la alerta ya existía:', error);
+    return;
+  }
+  if (existing && existing.length > 0) return; // Ya se avisó hoy
 
-  await supabase.from('notifications').insert({
+  const { error: insertError } = await supabase.from('notifications').insert({
     type,
     category,
     title,
     message,
     metadata: { ...metadata, autoAlert: true, dedupeKey },
     is_read: false,
-    // This insert bypasses useCreateNotification, so the routing has to be
-    // applied here too — otherwise the DB default sends housekeeping alerts
-    // to admin+reception only.
-    target_roles: targetRolesForCategory(category as NotificationCategory),
+    // Este insert no pasa por useCreateNotification, así que el destino se
+    // pone acá. Incluye siempre a quien chequea: ver autoAlertTargets.
+    target_roles: autoAlertTargets(category as NotificationCategory),
   });
+
+  // Sin alerta guardada no hay push: si no, un insert que falla manda el mismo
+  // push en cada vuelta.
+  if (insertError) {
+    console.warn('[ProactiveAlerts] no se pudo guardar la alerta:', insertError);
+    return;
+  }
 
   // Also send push notification for warning/error alerts (fire-and-forget, don't block alert creation)
   if (type === 'warning' || type === 'error') {
@@ -288,7 +329,7 @@ export function useProactiveAlerts() {
 
   useEffect(() => {
     // Only run for admin/reception
-    if (!userId || (currentRole !== 'admin' && currentRole !== 'reception')) {
+    if (!userId || !currentRole || !ROLES_QUE_CHEQUEAN.includes(currentRole)) {
       return;
     }
 

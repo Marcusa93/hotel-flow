@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/lib/supabase';
 import { mapHousekeepingTask } from '@/lib/mappers';
+import { fetchAll } from '@/lib/fetchAll';
 import { useCreateHousekeepingTask } from '@/hooks/useCreateHousekeepingTask';
 import { useUpdateHousekeepingTask } from '@/hooks/useUpdateHousekeepingTask';
 import { useUpdateRoom } from '@/hooks/useUpdateRoom';
@@ -12,14 +13,17 @@ export function useHousekeepingTasks() {
   return useQuery({
     queryKey: ['housekeepingTasks'],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('housekeeping_tasks')
-        .select('*')
-        .order('date', { ascending: false });
+      // De a páginas: ver lib/fetchAll. Se crea una tarea por cada check-out.
+      const data = await fetchAll((desde, hasta) =>
+        supabase
+          .from('housekeeping_tasks')
+          .select('*')
+          .order('date', { ascending: false })
+          .order('id')
+          .range(desde, hasta)
+      );
 
-      if (error) throw error;
-
-      return (data || []).map(mapHousekeepingTask);
+      return data.map(mapHousekeepingTask);
     },
   });
 }

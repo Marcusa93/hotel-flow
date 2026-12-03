@@ -79,6 +79,15 @@ export function stayLengthLabel(nights: number, isHalfDay = false, halfDayAdd = 
   return halfDayAdd ? `${base} y media` : base;
 }
 
+/**
+ * Lo mismo, corto, para las tarjetas y la lista de reservas, que ponían
+ * `${noches}N` y a una media estadía le decían "0N".
+ */
+export function stayLengthShort(nights: number, isHalfDay = false, halfDayAdd = false): string {
+  if (isHalfDay) return '½ día';
+  return halfDayAdd ? `${nights}N y ½` : `${nights}N`;
+}
+
 /** Escape HTML special characters to prevent XSS in document.write() contexts */
 export function escapeHtml(str: string | null | undefined): string {
   if (!str) return '';

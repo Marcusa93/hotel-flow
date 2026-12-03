@@ -6,7 +6,7 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { PaymentStateBadge } from '@/components/shared';
 import type { BookingAccount } from '@/lib/bookingAccount';
 import type { Booking, Guest, Room, RoomType } from '@/types/hotel';
-import { cn, getInitials } from '@/lib/utils';
+import { cn, getInitials, stayLengthShort } from '@/lib/utils';
 
 interface ReservationCardProps {
     booking: Booking;
@@ -78,7 +78,7 @@ export function ReservationCard({ booking, guest, room, roomType, account, index
                             {fecha(booking.checkInDate)} → {fecha(booking.checkOutDate)}
                             <span className="flex items-center gap-0.5 opacity-70">
                                 <Moon className="w-3 h-3" />
-                                {nights}N
+                                {stayLengthShort(nights, booking.isHalfDay, booking.halfDayAdd)}
                             </span>
                         </span>
                         <span className="flex items-center gap-1.5 shrink-0">

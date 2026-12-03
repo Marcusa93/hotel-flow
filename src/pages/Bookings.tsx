@@ -22,7 +22,7 @@ import {
 import { NewBookingDialog } from '@/components/bookings/NewBookingDialog';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { cn, formatLastNameFirst, getInitials } from '@/lib/utils';
+import { cn, formatLastNameFirst, getInitials, stayLengthShort } from '@/lib/utils';
 import {
   LayoutGrid, List,
   Calendar, BedDouble, CalendarRange, CalendarDays, ArrowDownUp, Tag, Sparkles,
@@ -512,6 +512,7 @@ export default function Bookings() {
         guest={selectedGuest}
         room={selectedRoom}
         roomType={selectedRoomType}
+        account={selectedBooking ? accounts.get(selectedBooking.id) : undefined}
       />
 
       <QRScannerDialog open={isQRScannerOpen} onOpenChange={setIsQRScannerOpen} />
@@ -629,7 +630,7 @@ function BookingListView({
                   </div>
                 </td>
                 <td className="p-3 text-center hidden md:table-cell">
-                  <span className="text-xs font-semibold">{nights}N</span>
+                  <span className="text-xs font-semibold">{stayLengthShort(nights, b.isHalfDay, b.halfDayAdd)}</span>
                 </td>
                 <td className="p-3 text-right">
                   {/* El total a cobrar, con los consumos adentro */}
@@ -745,7 +746,7 @@ function MobileBookingCards({
                 <Calendar className="w-3 h-3" />
                 {format(new Date(b.checkInDate), 'dd/MM')} → {format(new Date(b.checkOutDate), 'dd/MM')}
               </span>
-              <span className="font-bold text-slate-600 dark:text-slate-400">{nights}N</span>
+              <span className="font-bold text-slate-600 dark:text-slate-400">{stayLengthShort(nights, b.isHalfDay, b.halfDayAdd)}</span>
               {isCheckInToday && <span className="text-[10px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-900/30 px-1.5 py-0.5 rounded-md">LLEGA HOY</span>}
               {isCheckOutToday && <span className="text-[10px] font-bold text-amber-600 bg-amber-50 dark:bg-amber-900/30 px-1.5 py-0.5 rounded-md">SALE HOY</span>}
             </div>

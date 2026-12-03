@@ -12,10 +12,13 @@ import { Separator } from '@/components/ui/separator';
 import { Badge } from '@/components/ui/badge';
 import { Mail, Phone, MapPin, Calendar, Clock, CreditCard, X, ExternalLink, Car } from 'lucide-react';
 import { Booking, Guest, Room, RoomType } from '@/types/hotel';
-import { format } from 'date-fns';
+import { differenceInCalendarDays, format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { ReservationStatusBadge } from './ReservationStatusBadge';
 import { Link } from 'react-router-dom';
+import { useHotelSettings } from '@/hooks/useHotelSettings';
+import { buildBookingAccount, type BookingAccount } from '@/lib/bookingAccount';
+import { cn, stayLengthLabel } from '@/lib/utils';
 
 interface ReservationDetailsDrawerProps {
     isOpen: boolean;
@@ -24,7 +27,14 @@ interface ReservationDetailsDrawerProps {
     guest?: Guest;
     room?: Room;
     roomType?: RoomType;
+    /**
+     * La cuenta de la reserva (cargos y pagos), la misma que arma la pantalla de
+     * reservas para las tarjetas. Sin ella sólo se sabe el total.
+     */
+    account?: BookingAccount;
 }
+
+const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-AR')}`;
 
 export function ReservationDetailsDrawer({
     isOpen,
@@ -32,9 +42,34 @@ export function ReservationDetailsDrawer({
     booking,
     guest,
     room,
-    roomType
+    roomType,
+    account,
 }: ReservationDetailsDrawerProps) {
+    const { data: settings } = useHotelSettings();
     if (!booking) return null;
+
+    // Este panel mostraba "2 Noches" escrito a mano, y "Pagado" o "Pendiente"
+    // según si la reserva ya había salido, sin mirar los pagos: una media
+    // estadía cobrada por QR a la mañana figuraba "Pendiente", con 2 noches.
+    const noches = differenceInCalendarDays(new Date(booking.checkOutDate), new Date(booking.checkInDate));
+    const horaEntrada = booking.isHalfDay
+        ? settings?.halfDayCheckInTime ?? '10:00'
+        : settings?.checkInTime ?? '14:00';
+    // La estadía y media se va con el horario de la media estadía.
+    const horaSalida = booking.isHalfDay || booking.halfDayAdd
+        ? settings?.halfDayCheckOutTime ?? '18:00'
+        : settings?.checkOutTime ?? '11:00';
+
+    const cuenta = account ?? buildBookingAccount({ booking });
+    const anulada = booking.status === 'CANCELLED' || booking.status === 'NO_SHOW';
+    const debe = !anulada && cuenta.balance > 0;
+    const algoSaldado = cuenta.paid + cuenta.discount > 0;
+    const estadoCuenta = anulada
+        // Una cancelada no "debe", pero si dejó seña cobrada eso hay que verlo.
+        ? (algoSaldado ? 'Cobrado' : 'Sin cobrar')
+        : debe
+            ? (algoSaldado ? 'Pago parcial' : 'Pendiente')
+            : 'Pagado';
 
     return (
         <Sheet open={isOpen} onOpenChange={onClose}>
@@ -117,17 +152,17 @@ export function ReservationDetailsDrawer({
                             <div className="flex items-center justify-between p-4 rounded-2xl border border-border bg-muted/30 relative overflow-hidden">
                                 <div className="relative z-10 text-center flex-1">
                                     <p className="text-xs text-muted-foreground mb-1">Entrada</p>
-                                    <p className="font-bold text-lg text-foreground">{format(new Date(booking.checkInDate), 'd MMM')}</p>
-                                    <p className="text-xs text-muted-foreground">14:00</p>
+                                    <p className="font-bold text-lg text-foreground">{format(new Date(booking.checkInDate), 'd MMM', { locale: es })}</p>
+                                    <p className="text-xs text-muted-foreground">{horaEntrada}</p>
                                 </div>
                                 <div className="relative z-10 flex-none px-4 flex flex-col items-center">
-                                    <span className="text-xs font-medium text-muted-foreground mb-1">2 Noches</span>
+                                    <span className="text-xs font-medium text-muted-foreground mb-1">{stayLengthLabel(noches, booking.isHalfDay, booking.halfDayAdd)}</span>
                                     <div className="w-24 h-0.5 bg-border"></div>
                                 </div>
                                 <div className="relative z-10 text-center flex-1">
                                     <p className="text-xs text-muted-foreground mb-1">Salida</p>
-                                    <p className="font-bold text-lg text-foreground">{format(new Date(booking.checkOutDate), 'd MMM')}</p>
-                                    <p className="text-xs text-muted-foreground">11:00</p>
+                                    <p className="font-bold text-lg text-foreground">{format(new Date(booking.checkOutDate), 'd MMM', { locale: es })}</p>
+                                    <p className="text-xs text-muted-foreground">{horaSalida}</p>
                                 </div>
                             </div>
 
@@ -162,19 +197,47 @@ export function ReservationDetailsDrawer({
 
                                 <div className="relative z-10 flex justify-between items-end">
                                     <div>
-                                        <p className="text-slate-400 text-xs uppercase font-medium mb-1">Total a Pagar</p>
-                                        <p className="num-display text-3xl font-bold">${booking.totalAmount.toLocaleString()}</p>
+                                        <p className="text-slate-400 text-xs uppercase font-medium mb-1">
+                                            {debe ? 'Falta cobrar' : 'Total de la estadía'}
+                                        </p>
+                                        <p className="num-display text-3xl font-bold">{pesos(debe ? cuenta.balance : cuenta.total)}</p>
                                     </div>
                                     <div className="text-right">
-                                        <Badge className="bg-emerald-500 hover:bg-emerald-600 text-white border-0 mb-2">
-                                            {booking.status === 'CHECKED_OUT' ? 'Pagado' : 'Pendiente'}
+                                        <Badge className={cn(
+                                            'text-white border-0 mb-2',
+                                            anulada ? 'bg-slate-500 hover:bg-slate-600'
+                                                : debe ? 'bg-amber-500 hover:bg-amber-600'
+                                                    : 'bg-emerald-500 hover:bg-emerald-600',
+                                        )}>
+                                            {estadoCuenta}
                                         </Badge>
                                         <p className="text-xs text-slate-400">
-                                            {booking.adults} Adultos, {booking.children} Niños
+                                            {booking.adults} {booking.adults === 1 ? 'adulto' : 'adultos'}, {booking.children} {booking.children === 1 ? 'niño' : 'niños'}
                                             {booking.infants ? `, ${booking.infants} menores de 5` : ''}
                                         </p>
                                     </div>
                                 </div>
+
+                                {/* De dónde sale el número de arriba. Sin el descuento a la vista,
+                                    una estadía de $55.000 cobrada $49.500 en efectivo parece que debe. */}
+                                <dl className="relative z-10 mt-4 pt-3 border-t border-white/10 grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                                    <dt className="text-slate-400">Estadía</dt>
+                                    <dd className="text-right num-display">{pesos(cuenta.lodging)}</dd>
+                                    {cuenta.extras > 0 && (<>
+                                        <dt className="text-slate-400">Consumos</dt>
+                                        <dd className="text-right num-display">{pesos(cuenta.extras)}</dd>
+                                    </>)}
+                                    <dt className="text-slate-400">Cobrado</dt>
+                                    <dd className="text-right num-display">{pesos(cuenta.paid)}</dd>
+                                    {cuenta.discount > 0 && (<>
+                                        <dt className="text-slate-400">Descuento al cobrar</dt>
+                                        <dd className="text-right num-display">{pesos(cuenta.discount)}</dd>
+                                    </>)}
+                                    {!anulada && cuenta.balance < 0 && (<>
+                                        <dt className="text-slate-400">Cobrado de más</dt>
+                                        <dd className="text-right num-display">{pesos(-cuenta.balance)}</dd>
+                                    </>)}
+                                </dl>
                             </div>
 
                             <Link to={`/bookings/${booking.id}`} onClick={onClose} className="w-full">

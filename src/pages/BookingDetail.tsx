@@ -547,7 +547,10 @@ export default function BookingDetail() {
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 pl-0 sm:pl-4 border-t sm:border-t-0 sm:border-l pt-3 sm:pt-0 mt-3 sm:mt-0 sm:ml-4 w-full sm:w-auto">
           <div className="text-right">
             <p className="text-[10px] text-muted-foreground uppercase font-bold">Alojamiento</p>
-            <p className="text-sm font-bold">${booking.totalAmount.toLocaleString()}</p>
+            {/* Con las noches de Extender estadía, que no son extras: mostrando
+                solo el total de la reserva, una extendida decía "Alojamiento
+                $40.000 · Debe $55.000" y la noche agregada no aparecía en ningún lado. */}
+            <p className="text-sm font-bold">${account.lodging.toLocaleString()}</p>
           </div>
           {totalCharges > 0 && (
             <div className="text-right">
@@ -719,7 +722,7 @@ export default function BookingDetail() {
                 <div className="space-y-1 text-sm mb-4 p-3 rounded-lg bg-muted/40">
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">Alojamiento</span>
-                    <span>${booking.totalAmount.toLocaleString('es-AR')}</span>
+                    <span>${account.lodging.toLocaleString('es-AR')}</span>
                   </div>
                   {totalCharges > 0 && (
                     <div className="flex justify-between">

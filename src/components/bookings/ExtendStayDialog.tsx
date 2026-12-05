@@ -7,6 +7,7 @@ import { useRoomOperations } from '@/hooks/domain/useRoomOperations';
 import { useCreateBookingCharge } from '@/hooks/useCreateBookingCharge';
 import { buildStayExtension, describeStayExtension } from '@/lib/stayExtension';
 import { getBookingPricing, billableGuests } from '@/lib/occupancyPricing';
+import { hasSpecialRate } from '@/lib/specialRate';
 import { formatLastNameFirst, formatPesosInput, parsePesosInput } from '@/lib/utils';
 import type { BookingWithDetails } from '@/types/hotel';
 import {
@@ -53,9 +54,16 @@ export function ExtendStayDialog({ open, onOpenChange, booking }: ExtendStayDial
         getBookingPricing(roomTypes, booking.roomType, booking, booking.pricingRoomTypeId)?.nightlyPrice ??
         booking.roomType.basePrice;
 
+    // Con tarifa especial, la noche que se agrega es al precio pactado y no al
+    // del tramo. Proponía el tramo: una reserva a $40.000 la noche se extendió a
+    // $55.000, y para arreglarlo el admin y recepción corrigieron cada uno por
+    // su lado la misma noche, que terminó cobrada dos veces.
+    const specialNightly = hasSpecialRate(booking) ? booking.specialRateAmount! : null;
+    const suggestedNightly = specialNightly ?? nightlyTier;
+
     const [nights, setNights] = useState(1);
-    const [pricePerNight, setPricePerNight] = useState(nightlyTier);
-    const [priceText, setPriceText] = useState(formatPesosInput(nightlyTier));
+    const [pricePerNight, setPricePerNight] = useState(suggestedNightly);
+    const [priceText, setPriceText] = useState(formatPesosInput(suggestedNightly));
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     const currentCheckOut = useMemo(() => new Date(booking.checkOutDate), [booking.checkOutDate]);
@@ -66,10 +74,10 @@ export function ExtendStayDialog({ open, onOpenChange, booking }: ExtendStayDial
     useEffect(() => {
         if (open) {
             setNights(1);
-            setPricePerNight(nightlyTier);
-            setPriceText(formatPesosInput(nightlyTier));
+            setPricePerNight(suggestedNightly);
+            setPriceText(formatPesosInput(suggestedNightly));
         }
-    }, [open, nightlyTier]);
+    }, [open, suggestedNightly]);
 
     const extension = buildStayExtension({ currentCheckOut, nights, pricePerNight });
 
@@ -267,7 +275,9 @@ export function ExtendStayDialog({ open, onOpenChange, booking }: ExtendStayDial
                             />
                         </div>
                         <p className="text-xs text-muted-foreground">
-                            Tarifa {billableGuests(booking)} personas: ${nightlyTier.toLocaleString('es-AR')}/noche
+                            {specialNightly != null
+                                ? `Tarifa especial de la reserva: $${specialNightly.toLocaleString('es-AR')}/noche`
+                                : `Tarifa ${billableGuests(booking)} personas: $${nightlyTier.toLocaleString('es-AR')}/noche`}
                         </p>
                     </div>
 

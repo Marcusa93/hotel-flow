@@ -47,6 +47,7 @@ import { Label } from '@/components/ui/label';
 import { cn, formatLastNameFirst, guestsLabel, formatPesosInput, parsePesosInput } from '@/lib/utils';
 import { useAppRole } from '@/context/AppRoleContext';
 import { useRates } from '@/hooks/useRates';
+import { useBookingCharges } from '@/hooks/useBookingCharges';
 import {
   getBookingPricing,
   selectableTiers,
@@ -194,6 +195,25 @@ export function EditBookingDialog({ open, onOpenChange, booking }: EditBookingDi
   );
 
   /**
+   * Las noches que agregó "Extender estadía". Corren la salida, pero se cobran
+   * como cargo de alojamiento aparte: el total de la reserva sigue siendo el de
+   * las noches originales.
+   *
+   * Este diálogo contaba las noches por las fechas, así que en una reserva
+   * extendida mostraba el total de las originales repartido entre todas. Una de
+   * una noche a $40.000, extendida otra noche, aparecía como "2 noches, total
+   * $40.000": el admin puso $80.000 a mano y la noche agregada quedó cobrada dos
+   * veces, en el total y en el cargo.
+   */
+  const { data: bookingCharges = [] } = useBookingCharges(booking.id);
+  const extensionCharges = bookingCharges.filter(c => c.category === 'ALOJAMIENTO');
+  const extensionNights = extensionCharges.reduce((sum, c) => sum + c.quantity, 0);
+  const extensionAmount = extensionCharges.reduce((sum, c) => sum + c.amount * c.quantity, 0);
+  /** Las noches que cubre el total de la reserva: todas menos las extendidas. */
+  const pricedNights = Math.max(0, nights - extensionNights);
+  const originalPricedNights = Math.max(0, originalNights - extensionNights);
+
+  /**
    * Con la estadía empezada, mover la entrada corre la salida los mismos días.
    *
    * El caso es el pasajero que entra pasada la medianoche: el sistema lo carga
@@ -276,8 +296,8 @@ export function EditBookingDialog({ open, onOpenChange, booking }: EditBookingDi
     : occupancyPricing && bookedPricing
       ? resolveEditedTotal({
           agreedTotal: booking.totalAmount,
-          agreedNights: originalNights,
-          nights,
+          agreedNights: originalPricedNights,
+          nights: pricedNights,
           tierNightly: occupancyPricing.nightlyPrice,
           bookedTierNightly: bookedPricing.nightlyPrice,
           specialRateNightly,
@@ -292,7 +312,7 @@ export function EditBookingDialog({ open, onOpenChange, booking }: EditBookingDi
       : booking.totalAmount;
 
   /** Lo que se cobra por noche de verdad, ya con la promo o la tarifa especial. */
-  const effectiveNightly = nights > 0 ? Math.round(newTotalAmount / nights) : 0;
+  const effectiveNightly = pricedNights > 0 ? Math.round(newTotalAmount / pricedNights) : 0;
 
   // El total que escribió administración a mano, si está usando esa opción.
   const manualTotal = Math.round(parsePesosInput(manualPriceText).value || 0);
@@ -310,7 +330,12 @@ export function EditBookingDialog({ open, onOpenChange, booking }: EditBookingDi
    * estadía no hay noches: se guarda el total tal cual (la tarifa especial no se
    * aplica a la media estadía, pero el total sí queda escrito).
    */
-  const manualNightly = nights > 0 ? Math.round(manualTotal / nights) : manualTotal;
+  const manualNightly = pricedNights > 0 ? Math.round(manualTotal / pricedNights) : manualTotal;
+
+  /** "1 noche", "2 noches": las que cubre el total, para los textos del precio. */
+  const pricedNightsLabel = `${pricedNights} noche${pricedNights !== 1 ? 's' : ''}`;
+  /** "la noche original", "las 3 noches originales". */
+  const originalNightsText = pricedNights === 1 ? 'la noche original' : `las ${pricedNights} noches originales`;
 
   /** Si esta reserva trae un descuento que hay que preservar, para decirlo. */
   const keepsPromo = !!promo || bookingDiscountRatio(booking) > 0;
@@ -797,7 +822,9 @@ export function EditBookingDialog({ open, onOpenChange, booking }: EditBookingDi
 
                 {manualPriceEnabled && (
                   <div className="space-y-2">
-                    <Label htmlFor="manual-price-amount" className="text-xs">Total de la estadía</Label>
+                    <Label htmlFor="manual-price-amount" className="text-xs">
+                      {extensionNights > 0 ? `Total de ${originalNightsText}` : 'Total de la estadía'}
+                    </Label>
                     <div className="relative">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none">$</span>
                       <Input
@@ -810,8 +837,8 @@ export function EditBookingDialog({ open, onOpenChange, booking }: EditBookingDi
                       />
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      {nights > 0
-                        ? `${nights} noche${nights !== 1 ? 's' : ''} · queda en $${manualNightly.toLocaleString('es-AR')}/noche`
+                      {pricedNights > 0
+                        ? `${pricedNightsLabel} · queda en $${manualNightly.toLocaleString('es-AR')}/noche`
                         : 'Media estadía'}
                       {manualTotal === 0 && ' · en cero la estadía no se cobra'}
                     </p>
@@ -826,25 +853,36 @@ export function EditBookingDialog({ open, onOpenChange, booking }: EditBookingDi
                 <div className="flex justify-between text-sm">
                   <span className="text-muted-foreground">
                     {useManualPrice
-                      ? `Precio a mano${!isHalfDay ? ` x ${nights} noche${nights !== 1 ? 's' : ''}` : ''}`
+                      ? `Precio a mano${!isHalfDay ? ` x ${pricedNightsLabel}` : ''}`
                       : isHalfDay
                         ? `Media estadía — 50% de ${guestsLabel(occupancyPricing?.pricingType.maxGuests ?? selectedRoomType.maxGuests)}`
                         : isSpecialRate
                           ? `Tarifa especial${booking.specialRateReason ? ` — ${booking.specialRateReason}` : ''}`
                           : `Tarifa ${guestsLabel(occupancyPricing?.pricingType.maxGuests ?? selectedRoomType.maxGuests)}` +
-                            ` x ${nights} noche${nights !== 1 ? 's' : ''}`}
+                            ` x ${pricedNightsLabel}`}
                   </span>
                   {/* El precio por noche que se está cobrando de verdad. Antes
                       acá iba el del tramo, que en una reserva con promoción no
                       es lo que paga el huésped y no daba con el total de abajo. */}
                   <span className="font-medium">
                     {useManualPrice
-                      ? (isHalfDay ? `$${manualTotal.toLocaleString('es-AR')}` : `$${manualNightly.toLocaleString('es-AR')} x ${nights}`)
+                      ? (isHalfDay ? `$${manualTotal.toLocaleString('es-AR')}` : `$${manualNightly.toLocaleString('es-AR')} x ${pricedNights}`)
                       : isHalfDay
                         ? `$${(occupancyPricing?.nightlyPrice ?? 0).toLocaleString('es-AR')} / 2`
-                        : `$${effectiveNightly.toLocaleString('es-AR')} x ${nights}`}
+                        : `$${effectiveNightly.toLocaleString('es-AR')} x ${pricedNights}`}
                   </span>
                 </div>
+
+                {/* Sin esto, el total de las noches originales se leía como el de
+                    toda la estadía y la noche agregada se volvía a cobrar. */}
+                {extensionNights > 0 && (
+                  <p className="text-xs text-sky-600 dark:text-sky-400">
+                    Además {extensionNights === 1 ? 'hay 1 noche agregada' : `hay ${extensionNights} noches agregadas`} con
+                    Extender estadía, que se {extensionNights === 1 ? 'cobra' : 'cobran'} aparte
+                    (${extensionAmount.toLocaleString('es-AR')}). Este total es solo el
+                    de {originalNightsText}: no {extensionNights === 1 ? 'la' : 'las'} sumes acá.
+                  </p>
+                )}
 
                 {isHalfDay && (
                   <p className="text-xs text-sky-600 dark:text-sky-400">

@@ -33,9 +33,12 @@ const BillingContent = lazy(() => import('./Billing'));
 export default function Payments() {
   const { currentRole } = useAppRole();
   const canWrite = currentRole === 'admin' || currentRole === 'reception';
-  // Revertir un reembolso devuelve plata a una caja, quizás a un turno ya
-  // rendido: eso lo decide el dueño, no el mostrador.
-  const canRevertRefund = currentRole === 'admin';
+  // Reembolsar saca plata de la caja del día en que se cobró, quizás de un turno
+  // ya rendido, y revertirlo la devuelve: las dos cosas las decide
+  // administración, no el mostrador. Si un huésped cancela y hay que devolverle,
+  // recepción se lo pide al admin. El cobro reembolsado lo sigue viendo todo el
+  // que ve Pagos, y queda en auditoría con nombre y motivo.
+  const canRefund = currentRole === 'admin';
   const { payments, updatePayment, isLoading: isLoadingPayments } = usePaymentOperations();
   const { bookings } = useBookingOperations();
   const { guests } = useGuestOperations();
@@ -295,8 +298,8 @@ export default function Payments() {
               onViewReceipt={handleViewReceipt}
               onEditDate={canWrite ? handleEditPaymentDate : undefined}
               onEditMethod={canWrite ? handleEditPaymentMethod : undefined}
-              onRefund={canWrite ? (payment) => setRefunding({ payment, mode: 'refund' }) : undefined}
-              onRevertRefund={canRevertRefund ? (payment) => setRefunding({ payment, mode: 'revert' }) : undefined}
+              onRefund={canRefund ? (payment) => setRefunding({ payment, mode: 'refund' }) : undefined}
+              onRevertRefund={canRefund ? (payment) => setRefunding({ payment, mode: 'revert' }) : undefined}
             />
           )}
         </TabsContent>

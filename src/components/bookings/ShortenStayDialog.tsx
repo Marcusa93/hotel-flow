@@ -3,6 +3,10 @@ import { addDays, differenceInDays, format, startOfDay } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { ArrowLeft, CalendarMinus, CalendarIcon, Loader2 } from 'lucide-react';
 import { useBookingOperations } from '@/hooks/domain/useBookingOperations';
+import { useBookingCharges } from '@/hooks/useBookingCharges';
+import { useUpdateBookingCharge } from '@/hooks/useUpdateBookingCharge';
+import { useDeleteBookingCharge } from '@/hooks/useDeleteBookingCharge';
+import { buildEarlyCheckout } from '@/lib/earlyCheckout';
 import { formatLastNameFirst, formatPesosInput, parsePesosInput, cn } from '@/lib/utils';
 import { halfDayTotal } from '@/lib/occupancyPricing';
 import type { BookingWithDetails } from '@/types/hotel';
@@ -44,9 +48,21 @@ interface ShortenStayDialogProps {
  * regalar medio día o cobrar la noche entera que no durmió, así que recepción
  * terminaba arreglando el número a mano en el precio por noche y el total dejaba
  * de explicar de dónde salía.
+ *
+ * Con la estadía extendida, la plata del alojamiento vive en dos lugares: el
+ * total de la reserva cubre las noches originales y cada "Extender estadía" es
+ * un cargo aparte. Acá se dividía el total entre todas las noches: la 602, dos
+ * noches a $55.000 extendida una, quedó en $110.000 / 3 = $36.667 la noche, y al
+ * sacarle la noche agregada el total bajó a $73.334 con el cargo de la noche
+ * todavía arriba. Las noches que se sacan salen primero de las agregadas, igual
+ * que en el check-out anticipado: ver buildEarlyCheckout.
  */
 export function ShortenStayDialog({ open, onOpenChange, booking }: ShortenStayDialogProps) {
     const { updateBooking } = useBookingOperations();
+    const { data: bookingCharges = [] } = useBookingCharges(booking.id);
+    const updateCharge = useUpdateBookingCharge();
+    const deleteCharge = useDeleteBookingCharge();
+    const lodgingCharges = bookingCharges.filter(c => c.category === 'ALOJAMIENTO');
 
     const originalCheckOut = useMemo(
         () => startOfDay(new Date(booking.checkOutDate)),
@@ -71,25 +87,59 @@ export function ShortenStayDialog({ open, onOpenChange, booking }: ShortenStayDi
     const [chargeHalfDay, setChargeHalfDay] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
+    const early = buildEarlyCheckout({
+        checkInDate: checkIn,
+        bookedCheckOut: originalCheckOut,
+        actualCheckOut: newCheckOut,
+        agreedTotal: booking.totalAmount,
+        lodgingCharges,
+    });
+    /** Lo pactado por noche en la reserva original, sin las noches agregadas. */
+    const defaultNightly = Math.round(early.nightlyRate);
+
     useEffect(() => {
         if (open) {
             setNewCheckOut(defaultNewCheckOut);
             setChargeHalfDay(false);
-            const nightly = originalNights > 0
-                ? Math.round(booking.totalAmount / originalNights)
-                : 0;
-            setPricePerNight(nightly);
-            setPriceText(formatPesosInput(nightly));
         }
-    }, [open, defaultNewCheckOut, originalNights, booking.totalAmount]);
+    }, [open, defaultNewCheckOut]);
+
+    // Aparte del de arriba porque los cargos pueden llegar después de abrir: el
+    // precio se acomoda sin perder la fecha que ya se eligió.
+    useEffect(() => {
+        if (open) {
+            setPricePerNight(defaultNightly);
+            setPriceText(formatPesosInput(defaultNightly));
+        }
+    }, [open, defaultNightly]);
 
     const newNights = differenceInDays(newCheckOut, checkIn);
-    const nightsRemoved = originalNights - newNights;
+    /** Las noches de la reserva original que quedan, sin las agregadas. */
+    const baseNightsKept = Math.min(early.stayedNights, early.bookedBaseNights);
+    const baseNightsRemoved = early.bookedBaseNights - baseNightsKept;
+    /** Las noches agregadas con Extender estadía que siguen cobradas. */
+    const extensionNightsKept = early.stayedNights - baseNightsKept;
+    const keptChargesAmount = early.chargeAdjustments.reduce((sum, a) => {
+        const charge = lodgingCharges.find(c => c.id === a.id);
+        return sum + (charge ? a.quantity * charge.amount : 0);
+    }, 0);
+    const chargesCredited = early.chargeAdjustments.reduce((sum, a) => sum + a.credited, 0);
+
+    // El precio a mano reprecia las noches originales que quedan. Sin tocarlo se
+    // usa lo que calcula buildEarlyCheckout, que no arrastra el redondeo del
+    // precio por noche: sacar solo noches agregadas deja el total como estaba.
+    const priceEdited = pricePerNight !== defaultNightly;
+    const baseTotal = priceEdited ? baseNightsKept * pricePerNight : early.lodgingTotal;
     // El medio día sale del mismo precio por noche que se está usando arriba: si
     // recepción lo corrige a mano, la media acompaña sin quedar sobre la tarifa
     // vieja. Ver halfDayTotal.
     const halfDayAmount = chargeHalfDay ? halfDayTotal(pricePerNight) : 0;
-    const newTotal = newNights * pricePerNight + halfDayAmount;
+    /** El total de la reserva que se guarda: noches originales, más el medio día. */
+    const newTotal = baseTotal + halfDayAmount;
+    /** Todo el alojamiento: la reserva más las noches agregadas que quedan. */
+    const newLodging = newTotal + keptChargesAmount;
+    const nightsRemoved = originalNights - newNights;
+    const removedAmount = baseNightsRemoved * pricePerNight + chargesCredited;
 
     const isValid =
         newNights >= 1 &&
@@ -108,20 +158,46 @@ export function ShortenStayDialog({ open, onOpenChange, booking }: ShortenStayDi
                 // día otra vez y para que la duración diga "y media".
                 halfDayAdd: chargeHalfDay,
             });
-            toast({
-                title: 'Estadía acortada',
-                description: `${formatLastNameFirst(booking.guest.fullName)} sale el ${format(newCheckOut, "d 'de' MMMM", { locale: es })}${chargeHalfDay ? ' al mediodía' : ''} — nuevo total $${newTotal.toLocaleString('es-AR')}.`,
-            });
-            onOpenChange(false);
         } catch (e) {
             toast({
                 title: 'No se pudo acortar la estadía',
                 description: e instanceof Error ? e.message : 'Intentá nuevamente.',
                 variant: 'destructive',
             });
-        } finally {
             setIsSubmitting(false);
+            return;
         }
+
+        // Después, las noches agregadas que ya no se usan: se le baja la cantidad
+        // al cargo, y sin cantidad se borra. Igual que en el check-out anticipado.
+        try {
+            for (const adjustment of early.chargeAdjustments) {
+                const charge = lodgingCharges.find(c => c.id === adjustment.id);
+                if (!charge || charge.quantity === adjustment.quantity) continue;
+
+                if (adjustment.quantity === 0) {
+                    await deleteCharge.mutateAsync({ chargeId: adjustment.id, bookingId: booking.id });
+                } else {
+                    await updateCharge.mutateAsync({ chargeId: adjustment.id, quantity: adjustment.quantity });
+                }
+            }
+        } catch {
+            toast({
+                title: 'Estadía acortada, pero falta un cargo',
+                description: `La salida pasó al ${format(newCheckOut, 'd MMM', { locale: es })}, pero quedó cobrada una noche agregada que ya no corresponde: borrala desde Consumos / Extras.`,
+                variant: 'destructive',
+            });
+            onOpenChange(false);
+            setIsSubmitting(false);
+            return;
+        }
+
+        toast({
+            title: 'Estadía acortada',
+            description: `${formatLastNameFirst(booking.guest.fullName)} sale el ${format(newCheckOut, "d 'de' MMMM", { locale: es })}${chargeHalfDay ? ' al mediodía' : ''} — alojamiento $${newLodging.toLocaleString('es-AR')}.`,
+        });
+        onOpenChange(false);
+        setIsSubmitting(false);
     };
 
     return (
@@ -209,11 +285,8 @@ export function ShortenStayDialog({ open, onOpenChange, booking }: ShortenStayDi
                             />
                         </div>
                         <p className="text-xs text-muted-foreground">
-                            Precio original: $
-                            {originalNights > 0
-                                ? Math.round(booking.totalAmount / originalNights).toLocaleString('es-AR')
-                                : 0}
-                            /noche
+                            Precio original: ${defaultNightly.toLocaleString('es-AR')}/noche
+                            {lodgingCharges.length > 0 && ' (el de la reserva, sin las noches agregadas)'}
                         </p>
                     </div>
 
@@ -241,9 +314,18 @@ export function ShortenStayDialog({ open, onOpenChange, booking }: ShortenStayDi
                     <div className="p-4 rounded-xl bg-primary/5 border border-primary/10 space-y-2">
                         <div className="flex justify-between text-sm">
                             <span className="text-muted-foreground">
-                                {newNights} noche{newNights === 1 ? '' : 's'} × ${pricePerNight.toLocaleString('es-AR')}
+                                {baseNightsKept} noche{baseNightsKept === 1 ? '' : 's'} × ${pricePerNight.toLocaleString('es-AR')}
                             </span>
+                            <span className="tabular-nums">${baseTotal.toLocaleString('es-AR')}</span>
                         </div>
+                        {extensionNightsKept > 0 && (
+                            <div className="flex justify-between text-sm">
+                                <span className="text-muted-foreground">
+                                    {extensionNightsKept} noche{extensionNightsKept === 1 ? '' : 's'} agregada{extensionNightsKept === 1 ? '' : 's'} con Extender estadía
+                                </span>
+                                <span className="tabular-nums">${keptChargesAmount.toLocaleString('es-AR')}</span>
+                            </div>
+                        )}
                         {chargeHalfDay && (
                             <div className="flex justify-between text-sm">
                                 <span className="text-muted-foreground">Media estadía del último día</span>
@@ -253,16 +335,16 @@ export function ShortenStayDialog({ open, onOpenChange, booking }: ShortenStayDi
                         {nightsRemoved > 0 && (
                             <div className="flex justify-between text-sm text-muted-foreground">
                                 <span>
-                                    {nightsRemoved} noche{nightsRemoved === 1 ? '' : 's'} que no se cobran
+                                    {nightsRemoved === 1 ? '1 noche que no se cobra' : `${nightsRemoved} noches que no se cobran`}
                                 </span>
-                                <span>−${(nightsRemoved * pricePerNight).toLocaleString('es-AR')}</span>
+                                <span>−${removedAmount.toLocaleString('es-AR')}</span>
                             </div>
                         )}
                         <Separator />
                         <div className="flex justify-between items-center">
-                            <span className="font-semibold">Nuevo total de la reserva</span>
+                            <span className="font-semibold">Nuevo total del alojamiento</span>
                             <span className="text-lg font-bold text-primary">
-                                ${newTotal.toLocaleString('es-AR')}
+                                ${newLodging.toLocaleString('es-AR')}
                             </span>
                         </div>
                     </div>

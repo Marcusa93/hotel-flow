@@ -28,6 +28,16 @@ interface UpdateBookingParams {
     /** Marcada con tarifa especial y todavía sin precio. */
     specialRatePending?: boolean;
     specialRateReason?: string;
+    /**
+     * Estadía y media: se va a las 18:00 del día de salida.
+     *
+     * Faltaba acá, y como `updateBooking` recibe un Partial<Booking> esparcido,
+     * TypeScript no se quejaba: "Agregar media estadía" sumaba la plata al total
+     * pero la marca nunca llegaba a la base. Sin la marca el botón no se ocultaba,
+     * la ficha decía "5 noches" con medio día de más en el total, y el
+     * anti-overbooking no veía la habitación tomada hasta las 18:00.
+     */
+    halfDayAdd?: boolean;
 }
 
 /**
@@ -86,6 +96,7 @@ export const useUpdateBooking = () => {
             if (fields.specialRateAmount !== undefined) updateData.special_rate_amount = fields.specialRateAmount;
             if (fields.specialRatePending !== undefined) updateData.special_rate_pending = fields.specialRatePending;
             if (fields.specialRateReason !== undefined) updateData.special_rate_reason = fields.specialRateReason || null;
+            if (fields.halfDayAdd !== undefined) updateData.half_day_add = fields.halfDayAdd;
 
             const { data, error } = await supabase
                 .from('bookings')
